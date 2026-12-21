@@ -49,6 +49,7 @@ button,input,select{font:inherit;color:inherit}
 .link.danger{color:var(--bad)}
 .hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ro .w{display:none!important}
+.gate .tabs,.gate #mnav{display:none}
 </style>
 <header class="top">
   <div class="top-in">
@@ -161,8 +162,8 @@ const SUPABASE_URL="https://nrtknuchfheyqirtigxy.supabase.co";
 const SUPABASE_ANON_KEY="sb_publishable_o8-vcxKCXzM6Kb6CtPdVbg_FR98uafg";
 /* ================================================================================ */
 let store=null,sbClient=null;
-const canEdit=()=>!sbClient||!!S.user;
-function applyRole(){document.body.classList.toggle("ro",!canEdit());const a=$("#auth");a.hidden=!sbClient;a.textContent=S.user?"Sair":"Entrar como tesoureiro"}
+const canEdit=()=>!sbClient||(!!S.user&&!!S.editor);
+function applyRole(){document.body.classList.toggle("ro",!canEdit());document.body.classList.toggle("gate",!!sbClient&&!S.user);const a=$("#auth");a.hidden=!sbClient||!S.user;a.textContent="Sair"}
 const CATS=["Velas e materiais","Ervas e folhas","Alimentos e bebidas","Festas e giras","Aluguel","Água e luz","Manutenção","Outros"];
 const FORMAS=["Pix","Dinheiro","Cartão","Outro"];
 const MESES=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
@@ -192,12 +193,13 @@ function supaStore(sb){
   const loaders={};
   return{local:false,
   watch(n,cb){
-    const load=async()=>{const{data,error}=await sb.from(n).select("id,data");if(error){S.err=(error.code?error.code+": ":"")+error.message;console.error(error);toast("Não foi possível carregar os dados.");render();return}S.err="";cb(data.map(r=>({id:r.id,...r.data})))};
+    const load=async()=>{if(!S.user)return;const{data,error}=await sb.from(n).select("id,data");if(error){S.err=(error.code?error.code+": ":"")+error.message;console.error(error);toast("Não foi possível carregar os dados.");render();return}S.err="";cb(data.map(r=>({id:r.id,...r.data})))};
     loaders[n]=load;load();
     sb.channel("rt-"+n).on("postgres_changes",{event:"*",schema:"public",table:n},load).subscribe();
     setInterval(load,30000);
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
   },
+  reload(){Object.values(loaders).forEach(f=>f())},
   async set(n,id,o){const{error}=await sb.from(n).upsert({id,data:o,updated_at:new Date().toISOString()});if(error)throw error;loaders[n]&&loaders[n]()},
   async del(n,id){const{data,error}=await sb.from(n).delete().eq("id",id).select();if(error)throw error;if(!data.length)throw new Error("sem permissão");loaders[n]&&loaders[n]()}}}
 function localStore(){
@@ -216,9 +218,20 @@ async function boot(){
   const ok=window.supabase&&SUPABASE_URL.startsWith("https://")&&SUPABASE_ANON_KEY.length>40;
   if(ok){
     sbClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
-    try{const{data}=await sbClient.auth.getSession();S.user=data.session?data.session.user:null}catch(e){}
-    sbClient.auth.onAuthStateChange((_e,ses)=>{S.user=ses?ses.user:null;render()});
     store=supaStore(sbClient);
+    let started=false;
+    const enter=async user=>{
+      S.user=user;S.editor=false;
+      if(user){
+        try{const{data}=await sbClient.rpc("is_editor");S.editor=!!data}catch(e){}
+        if(!started){started=true;["members","payments","expenses","config"].forEach(n=>store.watch(n,rows=>{S[n]=rows;S.loaded[n]=true;render()}))}
+        else store.reload();
+      }else{S.members=[];S.payments=[];S.expenses=[];S.config=[];S.loaded={};S.err=""}
+      render();
+    };
+    sbClient.auth.onAuthStateChange((_e,ses)=>{setTimeout(()=>enter(ses?ses.user:null),0)});
+    try{const{data}=await sbClient.auth.getSession();await enter(data.session?data.session.user:null)}catch(e){render()}
+    return;
   }else{
     store=localStore();
     const b=$("#banner");b.className="banner";b.textContent="Modo de teste: os lançamentos ficam só neste aparelho. Configure o Supabase para compartilhar.";b.hidden=false;
@@ -359,11 +372,23 @@ function viewBal(){
     </table></div>
     <p class="muted">Entradas contadas pela data em que o pagamento foi recebido.</p></div>
   </section>
-  <p class="muted" style="text-align:center">${!sbClient?"Modo de teste: os lançamentos estão salvos só neste aparelho.":"Qualquer pessoa com este endereço vê os lançamentos. Só o tesoureiro, depois de entrar, consegue editar."}</p>`;
+  <p class="muted" style="text-align:center">${!sbClient?"Modo de teste: os lançamentos estão salvos só neste aparelho.":"Só quem tem login vê os lançamentos. Só o tesoureiro consegue editar."}</p>`;
 }
 function render(){
   if(!store)return;
   applyRole();
+  if(sbClient&&!S.user){
+    $("#ttl").textContent="Caixa do terreiro";
+    if(!$("#gate-form"))$("#app").innerHTML=`<section class="card"><h2 style="font:600 1.2rem/1.2 var(--display)">Entrar para ver os lançamentos</h2>
+      <p class="muted">Só quem tem login criado pela tesouraria acessa esta página.</p>
+      <form id="gate-form" data-form="login" novalidate>
+        <label for="l-email">E-mail<input id="l-email" name="email" type="email" autocomplete="username" inputmode="email"></label>
+        <label for="l-senha">Senha<input id="l-senha" name="senha" type="password" autocomplete="current-password"></label>
+        <p class="err" hidden></p>
+        <button class="btn primary wide" type="submit">Entrar</button>
+      </form></section>`;
+    return;
+  }
   const ready=["members","payments","expenses","config"].every(n=>S.loaded[n]);
   $("#ttl").textContent=cfg().nome||"Caixa do terreiro";
   document.title=$("#ttl").textContent;
@@ -545,7 +570,7 @@ document.addEventListener("click",e=>{
   }
   const act=b.dataset.act;
   if(act==="editExpense"&&!canEdit())return;
-  if(["addMember","editMember","addExpense","config","delPay","delMember","delExpense","delPayList"].includes(act)&&!canEdit()){openLogin();return}
+  if(["addMember","editMember","addExpense","config","delPay","delMember","delExpense","delPayList"].includes(act)&&!canEdit()){S.user?toast("Seu login é só para visualizar."):openLogin();return}
   const fn=ACT[act];if(fn)fn(b.dataset.id,b);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#ov").hidden)closeSheet()});
