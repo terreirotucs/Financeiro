@@ -192,7 +192,7 @@ function supaStore(sb){
   const loaders={};
   return{local:false,
   watch(n,cb){
-    const load=async()=>{const{data,error}=await sb.from(n).select("id,data");if(error){toast("Não foi possível carregar os dados.");return}cb(data.map(r=>({id:r.id,...r.data})))};
+    const load=async()=>{const{data,error}=await sb.from(n).select("id,data");if(error){S.err=(error.code?error.code+": ":"")+error.message;console.error(error);toast("Não foi possível carregar os dados.");render();return}S.err="";cb(data.map(r=>({id:r.id,...r.data})))};
     loaders[n]=load;load();
     sb.channel("rt-"+n).on("postgres_changes",{event:"*",schema:"public",table:n},load).subscribe();
     setInterval(load,30000);
@@ -369,7 +369,7 @@ function render(){
   document.title=$("#ttl").textContent;
   $("#mlbl").innerHTML=esc(ymLabel(S.ym))+(S.ym!==curYM()?`<small><button class="link" type="button" data-act="today">Voltar para o mês atual</button></small>`:"");
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-current",t.dataset.id===S.tab?"page":"false"));
-  $("#app").innerHTML=!ready?`<p class="muted">Carregando…</p>`:S.tab==="gastos"?viewGastos():S.tab==="balanco"?viewBal():viewPag();
+  $("#app").innerHTML=!ready?(S.err?`<div class="empty" style="color:var(--bad)"><b>Erro ao carregar os dados</b><br>${esc(S.err)}<br><span class="muted">Envie esta mensagem para quem está ajudando.</span></div>`:`<p class="muted">Carregando…</p>`):S.tab==="gastos"?viewGastos():S.tab==="balanco"?viewBal():viewPag();
 }
 
 /* ---------- janelas (sheets) ---------- */
